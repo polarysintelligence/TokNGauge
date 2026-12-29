@@ -225,6 +225,20 @@ body {
   border: 1px solid var(--border-default);
 }
 
+.cost-note-api { margin: 0 0 8px; }
+.cost-note-warn {
+  margin: 0 0 8px;
+  border-color: var(--neon-warn);
+  color: var(--fg-default);
+}
+.cost-note code { overflow-wrap: anywhere; }
+.cost-unpriced-tag {
+  font-size: 10px;
+  color: var(--neon-warn);
+  white-space: nowrap;
+}
+.cost-table-wrap { overflow-x: auto; }
+
 /* ── Loading ────────────────────────────────────────────────────── */
 .cost-loading {
   display: flex;
@@ -506,9 +520,14 @@ a.cost-bar-label:hover { text-decoration: underline; }
 /* ── Responsive ─────────────────────────────────────────────────── */
 @media (max-width: 640px) {
   .cost-summary { flex-direction: column; }
+  .cost-pricing-tablewrap { overflow-x: auto; }
+  .cost-pricing-table { min-width: 620px; }
   .tng-main { padding: 12px; }
+  .tng-subtitle { display: none; }
   .tng-header { padding: 8px 12px; }
   .cost-tabs-row { flex-direction: column; align-items: flex-start; }
+  .cost-tabs { flex-wrap: wrap; }
+  .cost-table { display: block; overflow-x: auto; }
   .tng-source-dropdown { width: 100%; }
   .tng-source-dd-btn { width: 100%; }
   .tng-source-dd-menu { right: unset; left: 0; width: 100%; }
@@ -811,12 +830,13 @@ a.cost-bar-label:hover { text-decoration: underline; }
   text-overflow: ellipsis;
 }
 .cost-pricing-table th:first-child,
-.cost-pricing-table td:first-child { width: 28%; }
+.cost-pricing-table td:first-child { width: 28%; white-space: nowrap; }
 .cost-pricing-table th:not(:first-child),
-.cost-pricing-table td:not(:first-child) { width: 14.4%; text-align: right; }
+.cost-pricing-table td:not(:first-child) { width: 12%; text-align: right; }
 .cost-pricing-table th {
   position: sticky;
   top: 0;
+  z-index: 1;
   background: var(--bg-tertiary);
   font-weight: 600;
   font-size: 10.5px;
@@ -873,6 +893,8 @@ a.cost-bar-label:hover { text-decoration: underline; }
   gap: 6px;
   margin-bottom: 8px;
 }
+.cost-pricing-filter { width: 100%; margin-bottom: 8px; }
+.cost-pricing-filter,
 .cost-pricing-add input {
   flex: 1;
   padding: 5px 8px;
@@ -916,10 +938,10 @@ a.cost-bar-label:hover { text-decoration: underline; }
   border-color: var(--fg-default);
   color: var(--fg-default);
 }
-.tng-saved-flash {
+.cost-save-status {
+  flex: 1;
   font-size: 12px;
-  color: #22c55e;
-  font-weight: 600;
+  color: var(--neon-danger);
 }
 
 /* ── Modal ─────────────────────────────────────────────────── */
@@ -953,6 +975,7 @@ a.cost-bar-label:hover { text-decoration: underline; }
   border: none;
   padding: 22px 24px;
   margin: 0;
+  max-width: 680px;
 }
 body.tng-modal-open { overflow: hidden; }
 @keyframes tng-fade-in { from { opacity: 0; } to { opacity: 1; } }

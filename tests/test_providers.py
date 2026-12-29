@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend import config as cfg_mod
+from backend import pricing as pricing_mod
 from backend.cost_estimation import summary_to_billing
 from backend.providers import claude, codex, copilot_cli, cursor, gemini
 from backend.providers._base import SessionSummary, project_name_from_path
@@ -27,6 +28,16 @@ from backend.providers._base import SessionSummary, project_name_from_path
 def write_jsonl(path: Path, entries: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(json.dumps(e) for e in entries), encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """Never touch the repo's own config.json / pricing.json."""
+    monkeypatch.setenv("TOKNGAUGE_CONFIG", str(tmp_path / "isolated-config.json"))
+    monkeypatch.setenv("TOKNGAUGE_PRICING", str(tmp_path / "isolated-pricing.json"))
+    pricing_mod.reload()
+    yield
+    pricing_mod._cache = None
 
 
 # ── _base helpers ──────────────────────────────────────────────────
@@ -108,7 +119,7 @@ def test_claude_uses_measured_tokens(tmp_path, monkeypatch):
     assert s.measuredOutputTokens == 50
     assert s.measuredCacheReadTokens == 5
     assert s.measuredCacheWriteTokens == 10
-    assert "claude-sonnet-4" in s.modelTokens
+    assert "claude-sonnet-4-5" in s.modelTokens
 
     billing = summary_to_billing(s, chars_per_token=4, input_multiplier=5)
     assert billing["measured"] is True
@@ -138,8 +149,9 @@ def test_codex_aggregates_token_counts(tmp_path, monkeypatch):
     assert len(sessions) == 1
     s = sessions[0]
     assert s.project == "codexproj"
-    # Last cumulative wins
-    assert s.measuredInputTokens == 500
+    # The increases add up to the last running total; cached input is not
+    # counted twice (500 = 410 + 90).
+    assert s.measuredInputTokens == 410
     assert s.measuredOutputTokens == 150
     assert s.measuredCacheReadTokens == 90
 

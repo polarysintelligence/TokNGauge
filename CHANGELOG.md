@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file. The
 format is based on [Keep a Changelog](https://keepachangelog.com/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] — Unreleased
+
+### Fixed
+- **Claude** cost was inflated: repeated log lines for one message were summed.
+  Subagent logs, tool calls and 1-hour cache writes are now counted properly.
+- **Codex** charged cached tokens twice and gave a whole session to its last model.
+- **Copilot CLI** uses the token counts in its logs instead of estimating.
+- Every model version has its own price; Opus 5 is no longer billed as Opus 4,
+  nor GPT-5 / GPT-6 as GPT-4o.
+- Cost belongs to the local day of each request, not to the UTC start of the session.
+- A failing provider or a damaged log or config file no longer breaks or hides data silently.
+
+### Security
+- Listens on `127.0.0.1` by default (was every interface, with no password).
+- Host / Origin checks, strict CSP, and escaping of every name taken from logs.
+- The launchers never kill the program that holds the port.
+
+### Added
+- Official prices of 85 models, checked on 2026-12-29, with cache, long-context,
+  fast-mode, dated and Copilot-specific rates.
+- Analysis view: month forecast and budget, period comparison, git branches,
+  subagents and cache use. Sessions view and CSV / JSON export.
+- Warnings for models without a price and for estimated cost.
+- CI workflow, and tests for all of the above.
+
+### Changed
+- `pricing.json` stores only your changes; old files are migrated.
+- Copilot AI credits replace premium requests in the dashboard.
+- `summary.totalTokens` includes cached tokens. `DELETE` calls need
+  `Content-Type: application/json`. `/docs` and `/redoc` are off.
+
 ## [1.2.0] — 2026-05
 
 ### Added

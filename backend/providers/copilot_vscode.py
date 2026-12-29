@@ -1,18 +1,30 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Polarys Intelligence
 
-"""VS Code Copilot Chat transcript scanner."""
+"""VS Code Copilot Chat transcript scanner.
+
+The transcripts have no token counts and usually do not name the model, so the
+cost is estimated from characters.
+"""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from ._base import (
+    TOOL,
+    TURN,
+    USER,
+    CharEvent,
     SessionSummary,
+    as_dict,
+    as_list,
+    iso_timestamp,
+    iter_json_lines,
     normalize_model,
+    parse_files,
     project_name_from_path,
-    safe_iter_lines,
-    safe_load_json,
     vscode_workspace_storage,
 )
 
@@ -24,35 +36,43 @@ def is_available() -> bool:
     return vscode_workspace_storage().is_dir()
 
 
+def _workspace_project(ws_dir: Path) -> str:
+    try:
+        data = as_dict(json.loads((ws_dir / "workspace.json").read_text(encoding="utf-8")))
+    except (ValueError, OSError):
+        return "unknown"
+    return project_name_from_path(str(data.get("folder") or ""))
+
+
 def _parse_transcript(filepath: Path) -> SessionSummary:
-    s = SessionSummary(source=ID, file=filepath.name)
-    current_model = ""
-    for line in safe_iter_lines(filepath):
-        event = safe_load_json(line)
-        if not event:
-            continue
+    s = SessionSummary(source=ID, file=filepath.name, sessionId=filepath.stem)
+    current_model = "unknown"
+    pending_chars = 0
+    for event in iter_json_lines(filepath, (b'"session.', b'"user.message"', b'"assistant.message"')):
         etype = event.get("type", "")
-        data = event.get("data", event)
+        data = as_dict(event.get("data", event))
+        ts = iso_timestamp(event.get("timestamp") or data.get("timestamp"))
         if etype == "session.start":
-            s.sessionId = data.get("sessionId", "")
-            s.startTime = data.get("startTime", event.get("timestamp", ""))
+            s.sessionId = str(data.get("sessionId") or s.sessionId)
+            s.startTime = iso_timestamp(data.get("startTime")) or ts
         elif etype == "session.model_change":
-            nm = data.get("newModel", "") or data.get("model", "")
+            nm = data.get("newModel") or data.get("model")
             if nm:
-                current_model = normalize_model(nm)
+                current_model = normalize_model(str(nm))
         elif etype == "user.message":
-            s.userMessages += 1
-            s.inputChars += len(str(data.get("content", "")))
+            s.add_activity(ts, USER)
+            chars = len(str(data.get("content") or ""))
+            s.inputChars += chars
+            pending_chars += chars
         elif etype == "assistant.message":
-            s.turns += 1
-            chars = len(str(data.get("content", "")))
-            for tr in data.get("toolRequests", []) or []:
-                s.toolCalls += 1
-                chars += len(str(tr.get("arguments", "")))
+            s.add_activity(ts, TURN)
+            chars = len(str(data.get("content") or ""))
+            for tr in as_list(data.get("toolRequests")):
+                s.add_activity(ts, TOOL)
+                chars += len(str(as_dict(tr).get("arguments", "")))
             s.outputChars += chars
-            s.modelChars[current_model or "unknown"] = (
-                s.modelChars.get(current_model or "unknown", 0) + chars
-            )
+            s.add_chars(CharEvent(ts, current_model, pending_chars, chars))
+            pending_chars = 0
     return s
 
 
@@ -61,23 +81,11 @@ def scan() -> list[SessionSummary]:
     if not base.is_dir():
         return []
     out: list[SessionSummary] = []
-    for ws_dir in base.iterdir():
-        if not ws_dir.is_dir():
-            continue
-        tdir = ws_dir / "GitHub.copilot-chat" / "transcripts"
-        if not tdir.is_dir():
-            continue
-        project = "unknown"
-        ws_json = ws_dir / "workspace.json"
-        if ws_json.exists():
-            try:
-                ws_data = json.loads(ws_json.read_text(encoding="utf-8"))
-                project = project_name_from_path(ws_data.get("folder", ""))
-            except (json.JSONDecodeError, OSError):
-                pass
-        for jsonl in tdir.glob("*.jsonl"):
-            summary = _parse_transcript(jsonl)
-            summary.project = project
-            summary.cwd = ws_dir.name
-            out.append(summary)
+    projects: dict[Path, str] = {}
+    for path, parsed in parse_files(ID, base.glob("*/GitHub.copilot-chat/transcripts/*.jsonl"),
+                                    _parse_transcript):
+        ws_dir = path.parents[2]
+        if ws_dir not in projects:
+            projects[ws_dir] = _workspace_project(ws_dir)
+        out.append(replace(parsed, cwd=ws_dir.name, project=projects[ws_dir]))
     return out

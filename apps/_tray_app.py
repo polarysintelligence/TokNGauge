@@ -140,6 +140,8 @@ def _render_icon(size: int = 64, color: tuple[int, int, int] = (0, 0, 0)):
 def _spawn_server() -> subprocess.Popen:
     env = os.environ.copy()
     env["TOKNGAUGE_PORT"] = str(PORT)
+    # The tray only needs loopback: ignore a TOKNGAUGE_HOST left in the session.
+    env["TOKNGAUGE_HOST"] = "127.0.0.1"
     python = sys.executable
     venv_python = REPO_ROOT / (".venv/Scripts/python.exe" if os.name == "nt"
                                else ".venv/bin/python")

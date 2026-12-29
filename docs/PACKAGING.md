@@ -138,7 +138,7 @@ signtool sign /fd SHA256 /a /tr http://timestamp.digicert.com /td SHA256 dist\To
 ```bash
 pip install pyinstaller
 python scripts/build_installer.py linux --format appimage      # → dist/TokNGauge-x86_64.AppImage
-python scripts/build_installer.py linux --format deb           # → dist/tokngauge_1.2.0_amd64.deb
+python scripts/build_installer.py linux --format deb           # → dist/tokngauge_1.3.0_amd64.deb
 python scripts/build_installer.py linux --format both          # both
 ```
 
@@ -160,7 +160,7 @@ What the script does:
 
 ```bash
 chmod +x dist/TokNGauge-x86_64.AppImage && ./dist/TokNGauge-x86_64.AppImage
-sudo dpkg -i dist/tokngauge_1.2.0_amd64.deb && tokngauge
+sudo dpkg -i dist/tokngauge_1.3.0_amd64.deb && tokngauge
 ```
 
 ---

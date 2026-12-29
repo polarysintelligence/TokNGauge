@@ -48,7 +48,9 @@ def start_server(port: int = 8770, host: str = "127.0.0.1") -> Any:
     thread.start()
 
     deadline = time.time() + 5.0
-    while time.time() < deadline and not getattr(server, "started", False):
+    # The thread ends early if the port is taken; never touch its owner.
+    while (time.time() < deadline and thread.is_alive()
+           and not getattr(server, "started", False)):
         time.sleep(0.05)
 
     server._tokngauge_thread = thread  # type: ignore[attr-defined]
@@ -61,6 +63,8 @@ def stop_server(handle: Any) -> None:
         return
     try:
         handle.should_exit = True
+        # Wait for the port to be released, or a restart could not bind it.
+        handle._tokngauge_thread.join(timeout=5)
     except Exception:
         pass
     thread: threading.Thread | None = getattr(handle, "_tokngauge_thread", None)

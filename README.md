@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Local-first cost dashboard for your AI coding assistants.</b><br>
-  GitHub Copilot CLI · Copilot in VS Code · Claude CLI · Codex CLI · Gemini CLI
+  GitHub Copilot CLI · Copilot in VS Code · Cursor · Claude CLI · Codex CLI · Gemini CLI
 </p>
 
 <p align="center">
@@ -28,10 +28,17 @@ runs on your machine: a tiny FastAPI server, vanilla JS, no build step.
 - 🔌 **Six providers out of the box** — Copilot CLI, Copilot VS Code,
   Cursor, Claude CLI, Codex CLI, Gemini CLI. New providers are a
   drop-in module.
-- 🎯 **Real measured tokens** when the provider emits them (Claude `usage`,
-  Codex `token_count`). Char-based heuristic only as a fallback.
-- 💱 **Cost in USD / EUR / GBP** with per-model pricing (incl. cache
-  read/write tiers for Claude).
+- 🎯 **Real measured tokens** when the provider emits them (Claude, Codex,
+  Copilot CLI). Char-based heuristic only as a fallback, and labelled as such.
+- 💱 **API-equivalent cost in USD / EUR / GBP** with per-version pricing:
+  cache reads and writes, long-context tiers, fast mode and dated price changes.
+  It is what the tokens would cost through the API, **not your invoice**.
+- 📈 **Analysis**: month-end forecast against your own budget, period
+  comparison, cost per git branch, subagents and cache use.
+- 🗃️ **Sessions**: sortable list that flags sessions costing far more than
+  their project's average, plus CSV / JSON export.
+- 🔒 **Private**: listens on this machine only, sends nothing anywhere and
+  never shows or exports prompts.
 - 🌍 **i18n**: Spanish and English UI, switchable from settings.
 - ⚙️ **User-tunable formula**: change `charsPerToken` and `inputMultiplier`
   on the fly. Settings persist at `<project_root>/config.json` (per-model
@@ -65,14 +72,14 @@ Then open <http://localhost:8770>. Set `TOKNGAUGE_PORT=8081` to change it.
 
 ## 📦 Providers
 
-| Provider              | Source path                                | Tokens               |
-|-----------------------|--------------------------------------------|----------------------|
-| `copilot-cli`         | `~/.copilot/session-state/*/events.jsonl`  | char-based heuristic |
-| `copilot-vscode`      | VS Code `workspaceStorage` chat sessions   | char-based heuristic |
-| `cursor`              | Cursor `workspaceStorage` transcripts      | char-based heuristic |
-| `claude`              | `~/.claude/projects/*/*.jsonl`             | **measured**         |
-| `codex`               | `~/.codex/sessions/**/rollout-*.jsonl`     | **measured**         |
-| `gemini`              | `~/.gemini/{logs.json,chats,sessions}`     | measured if present  |
+| Provider         | Source path                                       | Tokens |
+|------------------|---------------------------------------------------|--------|
+| `claude`         | `~/.claude/projects/**/*.jsonl` (with subagents)  | **measured** |
+| `codex`          | `~/.codex/sessions/**/rollout-*.jsonl`            | **measured** |
+| `copilot-cli`    | `~/.copilot/session-state/*/events.jsonl`         | **measured**; heuristic if a session has no usage record |
+| `copilot-vscode` | VS Code `workspaceStorage` chat sessions          | char-based heuristic |
+| `gemini`         | `~/.gemini/tmp/*/chats`, `logs.json`              | measured if present. Not yet checked against real logs |
+| `cursor`         | Cursor `workspaceStorage` transcripts             | char-based heuristic. Current Cursor versions keep no usable token counts on disk, so it often shows nothing |
 
 Each provider is a self-contained module under
 [`backend/providers/`](backend/providers/) exposing `is_available()` and
@@ -94,12 +101,26 @@ Open the **⚙️ Settings** panel from the header, or edit
   "charsPerToken": 4,                // heuristic divisor for char→token
   "inputMultiplier": 5,              // input/output char ratio assumption
   "enabledProviders": ["copilot-cli", "copilot-vscode", "cursor", "claude", "codex", "gemini"],
-  "fxRates": { "USD": 1.0, "EUR": 0.92, "GBP": 0.79 }  // see "Currency conversion"
+  "fxRates": { "USD": 1.0, "EUR": 0.92, "GBP": 0.79 }, // see "Currency conversion"
+  "monthlyBudgetUSD": 0,             // 0 = no budget
+  "subscriptionMonthlyUSD": 0        // what you pay per month; 0 = none
 }
 ```
 
 Override the config path with `TOKNGAUGE_CONFIG=/path/to/file.json` (used by
 the test suite).
+
+### Network access
+
+The server listens on `127.0.0.1` and has no login.
+
+| Variable                  | Meaning |
+|---------------------------|---------|
+| `TOKNGAUGE_PORT`          | Port (default `8770`). If it is taken, TokNGauge says so and exits; it never kills another program. |
+| `TOKNGAUGE_HOST`          | Address to listen on. Anything but loopback lets whoever reaches it **read** your projects and costs without a password. Settings can still only be changed from this machine. |
+| `TOKNGAUGE_ALLOWED_HOSTS` | Extra `Host` names to accept, comma separated (reverse proxy, container). |
+
+Writes need `Content-Type: application/json`, also `DELETE`.
 
 ### Currency conversion (`fxRates`)
 
@@ -115,132 +136,95 @@ So `$1.40 USD × 0.92 = €1.29`. Edit these from **Settings → FX rates** (or
 the file directly) whenever the market drifts too far from the defaults.
 USD is always pinned at `1.0`; invalid values are ignored on save.
 
-### Per-model pricing (`pricing.json`)
+### Per-model pricing
 
-The price table lives in **`<project_root>/pricing.json`** and is the single
-source of truth for cost calculations. On first run it is auto-generated
-from an embedded fallback copy (in [`backend/pricing.py`](backend/pricing.py))
-so the app works out of the box; from then on the file wins. Edit it from
-the **⚙️ Settings → Pricing** panel or directly with your editor, then click
-**Reload** (or restart).
-
-Schema:
+The official price table lives in [`backend/pricing.py`](backend/pricing.py),
+with the date it was last checked. `pricing.json` stores **only your own
+changes**, so new official prices arrive with each update. Files from 1.2 are
+migrated: old default prices are dropped and your edits are kept.
 
 ```json
 {
+  "version": 2,
   "models": {
-    "claude-opus-4":   { "input": 15.0, "output": 75.0, "cacheRead": 1.5,    "cacheWrite": 18.75 },
-    "claude-sonnet-4": { "input":  3.0, "output": 15.0, "cacheRead": 0.3,    "cacheWrite":  3.75 },
-    "gpt-4.1":         { "input":  2.0, "output":  8.0, "cacheRead": 0.5,    "cacheWrite":  0.0  },
-    "gemini-2.5-pro":  { "input": 1.25, "output": 10.0, "cacheRead": 0.3125, "cacheWrite":  0.0  },
-    "my-custom-model": { "input":  1.0, "output":  2.0 }
+    "claude-opus-5-6": { "input": 3.5 },
+    "my-custom-model": { "input": 1.0, "output": 2.0 }
   },
-  "premium": {
-    "claude-opus-4":   3.0,
-    "claude-sonnet-4": 1.0,
-    "gpt-4.1":         0.0,
-    "gemini-2.5-pro":  1.0
-  }
+  "premium": {}
 }
 ```
 
-- All prices are **USD per 1M tokens**.
-- `models[name]` accepts `input`, `output`, `cacheRead`, `cacheWrite`.
-  Missing fields fall back to `0.0`. Removing a model from the file
-  restores its embedded fallback price (if it has one).
-- `premium[name]` is the "premium requests" multiplier used by quota-based
-  plans (e.g. GitHub Copilot). `0.0` means no extra cost.
-- Unknown models fall through to the `"unknown"` row.
+- All prices are **USD per 1M tokens**: `input`, `output`, `cacheRead`,
+  `cacheWrite` (5 min) and `cacheWriteLong` (1 h).
+- A price you edit is flat: it wins over long-context tiers and dated changes.
+  The fields you leave alone keep following the official table.
+- Models without an official price use the editable `unknown` rate, and the
+  dashboard warns about them.
+- `premium` holds the legacy Copilot premium-request multipliers. Copilot now
+  bills in AI credits (1 credit = $0.01), which the dashboard shows instead.
 
-**Where to get the real numbers** (providers refresh them often — always
-double-check on the official pages):
+**Official sources** (check them: prices change often):
 
-- Anthropic Claude — <https://www.anthropic.com/pricing#api>
-- OpenAI / Codex   — <https://openai.com/api/pricing/>
-- Google Gemini    — <https://ai.google.dev/gemini-api/docs/pricing>
-- GitHub Copilot   — <https://docs.github.com/en/copilot/managing-copilot/managing-copilot-as-an-individual-subscriber/about-billing-for-github-copilot/about-billing-for-copilot-premium-requests>
-- Cursor           — <https://cursor.com/pricing>
+- Anthropic — <https://platform.claude.com/docs/en/about-claude/pricing>
+- OpenAI — <https://developers.openai.com/api/docs/pricing>
+- Google — <https://ai.google.dev/gemini-api/docs/pricing>
+- GitHub Copilot — <https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing>
 
 Override the file path with `TOKNGAUGE_PRICING=/abs/path/to/pricing.json`.
 
 ### How costs are estimated
 
-Prices in `pricing.json` are quoted in **USD per 1,000,000 tokens** (the
-industry-standard unit). For every session and model, the formula in
-[`backend/cost_estimation.py`](backend/cost_estimation.py) is:
+Each request found in the logs is priced on its own, with the rate that applied
+on its date, and counted on the **local day** it happened:
 
 ```
-cost_USD = (input_tokens      × price.input      / 1_000_000)
-         + (output_tokens     × price.output     / 1_000_000)
-         + (cacheRead_tokens  × price.cacheRead  / 1_000_000)
-         + (cacheWrite_tokens × price.cacheWrite / 1_000_000)
+cost_USD = ( input × price.input             (input excludes cached tokens)
+           + output × price.output
+           + cacheRead × price.cacheRead
+           + cacheWrite × price.cacheWrite
+           + cacheWriteLong × price.cacheWriteLong ) / 1_000_000
 ```
 
-For providers that report real token counts (Claude `usage`, Codex
-`token_count`, Gemini when available), those numbers feed the formula
-directly. For char-based providers (Copilot CLI/VS Code, Cursor), tokens
-are estimated first:
+Repeated log lines for the same Claude message are counted once. When a source
+reports no tokens, they are estimated from the text length:
 
 ```
 output_tokens ≈ output_chars / charsPerToken
-input_tokens  ≈ output_tokens × inputMultiplier
+input_tokens  ≈ the larger of input_chars / charsPerToken
+                and output_tokens × inputMultiplier
 ```
 
-Both knobs are exposed in the Settings panel.
+**Example.** A Claude Opus 5.6 request with 1,000 input, 8,000 output, 200,000
+cache-read and 10,000 5-minute cache-write tokens:
+`(1,000×4 + 8,000×20 + 200,000×0.20 + 10,000×5) / 1M = 0.254 USD`.
 
-#### Worked example
-
-A Claude Opus 4 session reports:
-
-| Bucket      | Tokens  | Price (USD / 1M) | USD             |
-|-------------|--------:|-----------------:|----------------:|
-| input       |  50,000 |           15.00  | 0.7500          |
-| output      |   8,000 |           75.00  | 0.6000          |
-| cache read  |  12,000 |            1.50  | 0.0180          |
-| cache write |   2,000 |           18.75  | 0.0375          |
-| **Total**   |         |                  | **1.4055 USD**  |
-
-That is the `estimatedCostUSD` the API returns. If your `currency` is
-`EUR` and `fxRates.EUR = 0.92`, the UI displays:
-
-```
-1.4055 × 0.92 = 1.2931 €  →  shown as “1.29 €”
-```
-
-#### Premium requests (Copilot-style plans)
-
-Quota-based plans (e.g. GitHub Copilot) bill **per request**, not per
-token. For each turn, TokNGauge multiplies by `pricing.json → premium[model]`:
-
-```
-premium_requests_for_turn = premium[model]
-```
-
-So 10 turns on `claude-opus-4` (multiplier `3.0`) burn **30 premium
-requests**. This figure is informational only — it does **not** influence
-the USD/EUR cost above.
+Not covered: data-residency surcharges, batch and flex discounts, hourly cache
+storage and audio.
 
 ## 🌐 API
 
-| Method | Path                            | Description                          |
-|--------|---------------------------------|--------------------------------------|
-| GET    | `/api/providers`                | List registered providers + status   |
-| GET    | `/api/config`                   | Current persisted config             |
-| POST   | `/api/config`                   | Update config (JSON body, partial)   |
-| GET    | `/api/cost?days=N&source=…`     | Aggregated cost data                 |
-| GET    | `/api/cost/projects?days=N`     | List of project names                |
+| Method | Path | Description |
+|--------|------|-------------|
+| GET    | `/api/providers` | Registered providers and status |
+| GET / POST | `/api/config` | Read / partially update the config |
+| GET / POST / DELETE | `/api/pricing` | Read / change / reset prices |
+| GET    | `/api/cost?days=N&source=…&project=…&period=daily` | Aggregated cost (`days=1` is today) |
+| GET    | `/api/cost/projects` | Projects |
+| GET    | `/api/insights/analysis?period=30d` | Forecast, comparison, branches, subagents, cache |
+| GET    | `/api/insights/sessions?sort=cost&page=1` | Paged sessions |
+| GET    | `/api/export?format=csv&section=daily&from=…&to=…` | CSV / JSON export |
 
 ## 🧪 Testing
 
 ```bash
-# All unit + HTTP tests (28 tests, ~12 s)
+# All unit + HTTP tests
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest tests/ -q --ignore=tests/playwright
 
 # Just one file
 pytest tests/test_providers.py -v       # provider parsers
-pytest tests/test_pricing_config.py -v  # pricing.json + fxRates
+pytest tests/test_costs.py -v           # tokens, dates and totals
 pytest tests/test_cost_api.py -v        # FastAPI endpoints
 
 # End-to-end (Playwright spins up its own server on :8766)
@@ -250,7 +234,7 @@ npx playwright install chromium
 npx playwright test
 ```
 
-CI runs the same suite on Python 3.10/3.11/3.12 via [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on every push and PR to `main`.
+CI runs the same suite on Python 3.9 and 3.13 via [`.github/workflows/tests.yml`](.github/workflows/tests.yml) on every push and PR to `main`.
 
 ## 🖥️ Menu-bar / tray app
 
@@ -316,9 +300,12 @@ backend/
   config.py                persisted user config + validation
   cost_estimation.py       provider orchestrator + billing
   cost_api.py              FastAPI routes
+  models.py  pricing.py    model names and official prices
+  insights.py insights_api.py  analysis, sessions and export
+  security.py              Host / Origin checks and response headers
   providers/               pluggable scanners (one file per provider)
 static/
-  index.html  app.js  style.css  i18n.js  manifest.webmanifest
+  index.html  app.js  insights.js  style.css  insights.css  i18n.js
   icons/      icon.svg, icon.ico, icon.icns, icon-{16…1024}.png
 tests/
   test_providers.py        pytest unit tests
@@ -330,7 +317,7 @@ apps/
 scripts/
   build_icons.py           regenerate icons from SVG
 server.py                  uvicorn entry point
-start.sh / start.ps1       launchers (auto-free the chosen port)
+start.sh / start.ps1       launchers
 ```
 
 ## 🤝 Contributing
@@ -347,6 +334,9 @@ simple**: no build step, no framework, small files, real tests.
 
 - Provider-scanning ideas adapted from an earlier TypeScript prototype
   ("ToknGaugeOld") — distilled here into the simplest possible Python form.
+- The analysis, sessions and export views were inspired by the public
+  documentation of [CodeBurn](https://github.com/getagentseal/codeburn) (MIT).
+  No code, text or artwork was taken from it.
 - Claude · Codex · Gemini · Copilot trademarks belong to their respective
   owners; TokNGauge is an independent local tool and is not affiliated with
   any of them.

@@ -16,6 +16,7 @@
   <meta name="msapplication-TileImage" content="/static/icons/icon-256.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/insights.css">
 </head>
 <body>
   <div class="tng-app">
@@ -27,8 +28,8 @@
       </div>
       <div class="tng-header-right">
         <span id="cost-badge" class="cost-badge" data-i18n="loading"></span>
-        <button class="tng-icon-btn" id="tng-settings-btn" title="Settings" aria-label="Settings">⚙️</button>
-        <button class="tng-icon-btn" onclick="toggleTheme()" title="Theme" aria-label="Theme">🌓</button>
+        <button class="tng-icon-btn" id="tng-settings-btn" data-i18n-title="header.settings" title="Settings" aria-label="Settings">⚙️</button>
+        <button class="tng-icon-btn" id="tng-theme-btn" data-i18n-title="header.toggleTheme" title="Theme" aria-label="Theme">🌓</button>
       </div>
     </header>
     <main class="tng-main">
@@ -37,12 +38,13 @@
       </div>
     </main>
     <footer class="tng-footer">
-      <a href="https://github.com/tokngauge/tokngauge" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/polarysintelligence/TokNGauge" target="_blank" rel="noopener">GitHub</a>
       · MIT License © Polarys Intelligence
-      · <span id="tng-version">v1.2.0</span>
+      · <span id="tng-version">v1.3.0</span>
     </footer>
   </div>
   <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/insights.js"></script>
 </body>
 </html>

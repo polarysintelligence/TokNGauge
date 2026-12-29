@@ -2,19 +2,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
-$port = if ($env:TOKNGAUGE_PORT) { [int]$env:TOKNGAUGE_PORT } else { 8770 }
-
-# Free the port if something is listening on it
-$lines = netstat -ano | Select-String ":\b$port\b\s.*LISTENING"
-foreach ($line in $lines) {
-    $parts = $line.ToString().Trim() -split '\s+'
-    $procId = $parts[-1]
-    if ($procId -match '^\d+$' -and [int]$procId -ne 0) {
-        Write-Host "Freeing port $port (killing PID $procId)"
-        Stop-Process -Id ([int]$procId) -Force -ErrorAction SilentlyContinue
-    }
-}
-if ($lines) { Start-Sleep -Milliseconds 500 }
+$port = if ($env:TOKNGAUGE_PORT) { $env:TOKNGAUGE_PORT } else { "8770" }
 
 $venvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 
@@ -33,6 +21,8 @@ Write-Host "Installing dependencies..."
 & $venvPython -m pip install -q --upgrade pip
 & $venvPython -m pip install -q -r requirements.txt
 
-$env:TOKNGAUGE_PORT = "$port"
+# If the port is taken, server.py says so and exits: it reuses a running
+# TokNGauge and never kills another program.
 Write-Host "Starting TokNGauge on http://localhost:$port ..."
 & $venvPython server.py
+exit $LASTEXITCODE

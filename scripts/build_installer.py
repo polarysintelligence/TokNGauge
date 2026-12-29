@@ -30,7 +30,7 @@ DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 APP_NAME = "TokNGauge"
 APP_ID = "com.polarys.tokngauge"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 
 # ── helpers ─────────────────────────────────────────────────────────

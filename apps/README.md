@@ -10,6 +10,12 @@ Each platform has a tiny tray application that:
 - Provides a context menu: *Reload*, *Open in browser*, *Restart server*,
   *Quit*.
 
+The server started by the tray only listens on `127.0.0.1`, even if
+`TOKNGAUGE_HOST` is set. To expose the dashboard on purpose, run `server.py`
+yourself: whoever reaches it can read it without a password, but settings can
+only be changed from the machine that runs it. Behind a reverse proxy or a
+container, list the names you use in `TOKNGAUGE_ALLOWED_HOSTS`.
+
 | OS       | Launcher                                                                  | UI toolkit                       |
 |----------|---------------------------------------------------------------------------|----------------------------------|
 | macOS    | [`apps/menubar-mac/tray.py`](menubar-mac/tray.py)                         | PyObjC + WKWebView (NSPopover)   |
@@ -227,7 +233,7 @@ Using `pythonw.exe` (note the trailing `w`) keeps the launcher silent.
 | Icon doesn't appear on Linux (GNOME)                     | Install the AppIndicator GNOME extension.                                            |
 | `OSError: no library called "cairo-2"` (Windows)         | `pip install cairocffi pycairo` or install GTK for Windows.                          |
 | Embedded window is blank on Windows                      | Install Edge WebView2 Runtime.                                                       |
-| Port 8770 already in use                                 | `export TOKNGAUGE_PORT=8771` (PowerShell: `$env:TOKNGAUGE_PORT=8771`) before launch. |
+| Port 8770 already in use                                 | `export TOKNGAUGE_PORT=8771` (PowerShell: `$env:TOKNGAUGE_PORT=8771`) before launch. TokNGauge never closes the program that holds the port. |
 | Server doesn't die when quitting the tray                | The tray sends `SIGTERM` then `kill`; if a stale process remains, check `lsof -i :8770` (macOS/Linux) or `netstat -ano \| findstr 8770` (Windows). |
 | macOS popover too small / cropped                        | Adjust `POPOVER_SIZE` in [`apps/menubar-mac/tray.py`](menubar-mac/tray.py).         |
 | Linux/Windows window too small / cropped                 | Adjust `WINDOW_SIZE` in [`apps/_tray_app.py`](_tray_app.py).                        |

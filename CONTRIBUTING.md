@@ -17,9 +17,13 @@ cd ToknGauge
 
 ```
 backend/
-  config.py             persisted user config (~/.tokngauge/config.json)
+  config.py             persisted user config (config.json)
   cost_estimation.py    aggregation + billing
   cost_api.py           FastAPI routes
+  models.py             model name normalisation
+  pricing.py            official prices + user changes
+  insights*.py          analysis, sessions, export
+  security.py           request checks and headers
   providers/
     _base.py            shared dataclass + helpers
     copilot_cli.py      GitHub Copilot CLI sessions

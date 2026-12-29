@@ -4,6 +4,18 @@
 
   const t = (k, p) => window.tngI18n.t(k, p);
 
+  // ── Escaping ─────────────────────────────────────────────────────
+  // Project, model, session, path and provider names come from log files, so
+  // anything that is not a literal or a translation goes through esc() before
+  // reaching innerHTML. It is safe in text and in quoted attributes.
+  const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ESC[c]);
+  // Numbers: a missing or odd value counts as 0.
+  const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  // Own keys only, so a name such as "constructor" finds nothing.
+  const own = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k) ? obj[k] : undefined;
+  const clip = (v, max) => { const x = String(v); return x.length > max ? x.slice(0, max - 2) + '…' : x; };
+
   // ── State ────────────────────────────────────────────────────────
   let _costCache = {};
   let _currentView = 'today';
@@ -13,8 +25,10 @@
     language: 'es', currency: 'USD', charsPerToken: 4, inputMultiplier: 5,
     enabledProviders: ['copilot-cli', 'copilot-vscode', 'cursor', 'claude', 'codex', 'gemini'],
     fxRates: { USD: 1.0, EUR: 0.92, GBP: 0.79 },
+    monthlyBudgetUSD: 0, subscriptionMonthlyUSD: 0,
   };
   let _providers = [];
+  const _extraViews = []; // added through tngApp.registerView
 
   const PROVIDER_LABEL = {
     'copilot-cli': 'Copilot CLI',
@@ -45,20 +59,20 @@
   };
 
   // ── Theme ────────────────────────────────────────────────────────
-  window.toggleTheme = function () {
+  function toggleTheme() {
     const html = document.documentElement;
     const cur = html.getAttribute('data-ui-theme');
     const next = cur === 'dark' ? 'light' : 'dark';
     html.setAttribute('data-ui-theme', next);
     localStorage.setItem('tokngauge-theme', next);
-  };
+  }
   const savedTheme = localStorage.getItem('tokngauge-theme');
   if (savedTheme) document.documentElement.setAttribute('data-ui-theme', savedTheme);
 
   // ── Provider icon helper ─────────────────────────────────────────
-  const provIcon = (id) => PROVIDER_ICONS[id]
-    ? `<span class="tng-prov-icon" data-provider="${id}" title="${id}">${PROVIDER_ICONS[id]}</span>`
-    : (SOURCE_ICON[id] || '');
+  const provIcon = (id) => own(PROVIDER_ICONS, id)
+    ? `<span class="tng-prov-icon" data-provider="${esc(id)}" title="${esc(id)}">${own(PROVIDER_ICONS, id)}</span>`
+    : (own(SOURCE_ICON, id) || '');
 
   // ── Fetch helpers ────────────────────────────────────────────────
   async function fetchCost(params = {}) {
@@ -92,7 +106,8 @@
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
     });
-    if (r.ok) _config = await r.json();
+    if (!r.ok) throw new Error('config ' + r.status);
+    _config = await r.json();
     window.tngI18n.set(_config.language);
     document.documentElement.setAttribute('lang', _config.language);
     _costCache = {};
@@ -117,19 +132,22 @@
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (r.ok) _pricing = await r.json();
+    if (!r.ok) throw new Error('pricing ' + r.status);
+    _pricing = await r.json();
     _costCache = {};
     return _pricing;
   }
   async function reloadPricing() {
-    const r = await fetch('/api/pricing/reload', { method: 'POST' });
-    if (r.ok) _pricing = await r.json();
+    const r = await fetch('/api/pricing/reload', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+    if (!r.ok) throw new Error('pricing ' + r.status);
+    _pricing = await r.json();
     _costCache = {};
     return _pricing;
   }
   async function resetPricing() {
-    const r = await fetch('/api/pricing', { method: 'DELETE' });
-    if (r.ok) _pricing = await r.json();
+    const r = await fetch('/api/pricing', { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    if (!r.ok) throw new Error('pricing ' + r.status);
+    _pricing = await r.json();
     _costCache = {};
     return _pricing;
   }
@@ -141,10 +159,13 @@
     const r = (_config.fxRates || {})[ccy];
     return (typeof r === 'number' && r > 0) ? r : (FALLBACK_RATES[ccy] || 1.0);
   };
-  const conv = (usd) => usd * rate(_config.currency);
+  const conv = (usd) => num(usd) * rate(_config.currency);
   const sym = () => CURRENCY_SYMBOLS[_config.currency] || '$';
-  const fmtTokens = (n) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M`
-                       : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n);
+  const fmtTokens = (v) => {
+    const n = num(v);
+    return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M`
+         : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n);
+  };
   const fmtCost = (n) => `${sym()}${conv(n).toFixed(4)}`;
   const fmtCostShort = (n) => {
     const v = conv(n), s = sym();
@@ -161,7 +182,7 @@
     if (!badge || !data) return;
     const today = data.summary.todayCostUSD || 0;
     badge.textContent = `${t('header.today')}: ${sym()}${conv(today).toFixed(2)}`;
-    badge.title = `${data.summary.todaySessionCount} ${t('card.sessions')}`;
+    badge.title = `${num(data.summary.todaySessionCount)} ${t('card.sessions')}`;
     badge.classList.toggle('cost-badge-warn', today > 1.0);
     badge.classList.toggle('cost-badge-danger', today > 5.0);
   }
@@ -171,12 +192,18 @@
     (root || document).querySelectorAll('[data-i18n]').forEach(el => {
       el.textContent = t(el.dataset.i18n);
     });
+    (root || document).querySelectorAll('[data-i18n-title]').forEach(el => {
+      el.title = t(el.dataset.i18nTitle);
+      el.setAttribute('aria-label', el.title);
+    });
   }
 
   // ── View renderer ────────────────────────────────────────────────
+  let _renderSeq = 0;
   async function renderView() {
     const body = document.getElementById('cost-panel-body');
     if (!body) return;
+    const seq = ++_renderSeq;
     body.innerHTML = '<div class="cost-loading">' + SPINNER + ' ' + t('loading') + '</div>';
     let html = renderTabs();
     if (_currentView === 'today') {
@@ -190,8 +217,21 @@
     } else if (_currentView === 'projects') {
       html += await renderProjects();
     }
+    const extra = _extraViews.find(v => v.id === _currentView);
+    if (extra) {
+      try {
+        html += await extra.render();
+      } catch (e) {
+        console.warn('[tokngauge]', e);
+        html += `<p class="cost-loading">${t('error')}</p>`;
+      }
+    }
+    if (seq !== _renderSeq) return; // a newer view was requested meanwhile
     body.innerHTML = html;
+    // Widths are set here because the CSP blocks style attributes in markup.
+    body.querySelectorAll('[data-width]').forEach(el => { el.style.width = num(el.dataset.width) + '%'; });
     attachHandlers(body);
+    if (extra && extra.attach) extra.attach(body);
   }
 
   // ── Settings modal ───────────────────────────────────────────────
@@ -228,6 +268,24 @@
     if (cancelBtn) cancelBtn.addEventListener('click', closeSettingsModal);
     const saveBtn = root.querySelector('#tng-save-settings');
     if (saveBtn) saveBtn.addEventListener('click', async () => {
+      const status = root.querySelector('#tng-save-status');
+      status.textContent = '';
+      saveBtn.disabled = true;
+      try {
+        await saveAll();
+      } catch (e) {
+        console.warn('[tokngauge]', e);
+        status.textContent = t('settings.saveError');
+        saveBtn.disabled = false;
+      }
+    });
+    async function saveAll() {
+      const incomplete = _incompleteDraft(root);
+      if (incomplete) {
+        root.querySelector('#tng-save-status').textContent = t('settings.pricing.incomplete', { model: incomplete });
+        saveBtn.disabled = false;
+        return;
+      }
       const lang = root.querySelector('#tng-lang').value;
       const currency = root.querySelector('#tng-currency').value;
       const cpt = parseInt(root.querySelector('#tng-cpt').value, 10);
@@ -242,6 +300,8 @@
       await saveConfig({
         language: lang, currency, charsPerToken: cpt,
         inputMultiplier: im, enabledProviders: enabled, fxRates,
+        monthlyBudgetUSD: num(root.querySelector('#tng-budget').value),
+        subscriptionMonthlyUSD: num(root.querySelector('#tng-subscription').value),
       });
       const pricingPayload = _collectPricingPayload(root);
       if (Object.keys(pricingPayload.models).length || Object.keys(pricingPayload.premium).length) {
@@ -252,7 +312,7 @@
       applyI18nAttrs(document);
       loadCostBadge();
       renderView();
-    });
+    }
   }
 
   function attachHandlers(body) {
@@ -302,11 +362,12 @@
       { id: 'monthly', key: 'tab.monthly' },
       { id: 'yearly', key: 'tab.yearly' },
       { id: 'projects', key: 'tab.projects' },
+      ..._extraViews.map(v => ({ id: v.id, key: v.labelKey })),
     ];
     let html = '<div class="cost-tabs-row">';
     html += '<div class="cost-tabs">';
     for (const v of views) {
-      html += `<button class="cost-tab ${_currentView === v.id ? 'active' : ''}" data-view="${v.id}">${t(v.key)}</button>`;
+      html += `<button class="cost-tab ${_currentView === v.id ? 'active' : ''}" data-view="${esc(v.id)}">${esc(t(v.key))}</button>`;
     }
     html += '</div>';
     if (_currentView !== 'settings') {
@@ -314,23 +375,23 @@
         ? _providers
         : Object.keys(PROVIDER_ICONS).filter(id => id !== 'all').map(id => ({ id, displayName: PROVIDER_SHORT[id] || id, available: true }));
       const sources = [{ id: 'all', label: t('source.all'), icon: PROVIDER_ICONS['all'] }].concat(
-        provList.map(p => ({ id: p.id, label: PROVIDER_SHORT[p.id] || p.displayName || p.id, icon: PROVIDER_ICONS[p.id] || '' }))
+        provList.map(p => ({ id: p.id, label: own(PROVIDER_SHORT, p.id) || p.displayName || p.id, icon: own(PROVIDER_ICONS, p.id) || '' }))
       );
       const cur = sources.find(s => s.id === _currentSource) || sources[0];
       const chevron = `<svg class="tng-source-dd-arrow" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l4 4 4-4"/></svg>`;
       const check = `<svg class="tng-source-dd-check" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 6l3 3 5-5"/></svg>`;
       html += `<div class="tng-source-dropdown" id="tng-source-dd">`;
-      html += `<button class="tng-source-dd-btn" id="tng-source-dd-btn" type="button"><span class="tng-source-dd-icon" data-provider="${cur.id}">${cur.icon}</span><span class="tng-source-dd-label">${cur.label}</span>${chevron}</button>`;
+      html += `<button class="tng-source-dd-btn" id="tng-source-dd-btn" type="button"><span class="tng-source-dd-icon" data-provider="${esc(cur.id)}">${cur.icon}</span><span class="tng-source-dd-label">${esc(cur.label)}</span>${chevron}</button>`;
       html += `<div class="tng-source-dd-menu" id="tng-source-dd-menu">`;
       for (const s of sources) {
         const active = s.id === _currentSource;
-        html += `<button class="tng-source-dd-option${active ? ' active' : ''}" data-source="${s.id}" type="button"><span class="tng-source-dd-icon" data-provider="${s.id}">${s.icon}</span><span>${s.label}</span>${active ? check : ''}</button>`;
+        html += `<button class="tng-source-dd-option${active ? ' active' : ''}" data-source="${esc(s.id)}" type="button"><span class="tng-source-dd-icon" data-provider="${esc(s.id)}">${s.icon}</span><span>${esc(s.label)}</span>${active ? check : ''}</button>`;
       }
       html += `</div></div>`;
     }
     html += '</div>';
     if (_currentProject && _currentView !== 'settings') {
-      html += `<div class="cost-project-filter">${t('project.filter')}: <strong>${_currentProject}</strong> <a href="#" class="cost-clear-project">${t('project.clear')}</a></div>`;
+      html += `<div class="cost-project-filter">${t('project.filter')}: <strong>${esc(_currentProject)}</strong> <a href="#" class="cost-clear-project">${t('project.clear')}</a></div>`;
     }
     return html;
   }
@@ -344,26 +405,29 @@
         <div class="cost-card cost-card-today">
           <div class="cost-card-label">${t('card.today')}</div>
           <div class="cost-card-value">${fmtCost(s.todayCostUSD)}</div>
-          <div class="cost-card-sub">${s.todaySessionCount} ${t('card.sessions')} · ${s.totalTurns} ${t('card.turns')}</div>
+          <div class="cost-card-sub">${num(s.todaySessionCount)} ${t('card.sessions')} · ${num(s.totalTurns)} ${t('card.turns')}</div>
         </div>
         <div class="cost-card">
           <div class="cost-card-label">${t('card.tokens')}</div>
           <div class="cost-card-value">${fmtTokens(s.totalTokens)}</div>
           <div class="cost-card-sub">↑${fmtTokens(s.totalInputTokens)} ↓${fmtTokens(s.totalOutputTokens)}</div>
+          ${renderCacheSub(s)}
         </div>
         <div class="cost-card">
           <div class="cost-card-label">${t('card.toolCalls')}</div>
-          <div class="cost-card-value">${s.totalToolCalls}</div>
-          <div class="cost-card-sub">${Object.entries(s.byProvider || {}).map(([k, v]) => `${provIcon(k)}${v}`).join(' · ')}</div>
+          <div class="cost-card-value">${num(s.totalToolCalls)}</div>
+          <div class="cost-card-sub">${Object.entries(s.byProvider || {}).map(([k, v]) => `${provIcon(k) || esc(k) + ' '}${num(v)}`).join(' · ')}</div>
         </div>
       </div>`;
+    html += renderNotices(s);
     const models = data.byModel || {};
     if (Object.keys(models).length) html += renderModelTable(models);
     const provs = data.byProvider || {};
     if (Object.keys(provs).length) html += renderProviderTable(provs);
     const sessions = (data.sessions || []).slice(0, 10);
     if (sessions.length) html += renderSessionsTable(sessions);
-    html += `<p class="cost-note">${t('note.heuristic')}</p>`;
+    // Older backends do not say how much is estimated: keep the generic note.
+    if (s.estimatedCostUSD === undefined) html += `<p class="cost-note">${t('note.heuristic')}</p>`;
     return html;
   }
 
@@ -376,12 +440,13 @@
         <div class="cost-card cost-card-total">
           <div class="cost-card-label">${t('card.total')}</div>
           <div class="cost-card-value">${fmtCost(s.totalCostUSD)}</div>
-          <div class="cost-card-sub">${s.sessionCount} ${t('card.sessions')}</div>
+          <div class="cost-card-sub">${num(s.sessionCount)} ${t('card.sessions')}</div>
         </div>
         <div class="cost-card">
           <div class="cost-card-label">${t('card.tokens')}</div>
           <div class="cost-card-value">${fmtTokens(s.totalTokens)}</div>
           <div class="cost-card-sub">↑${fmtTokens(s.totalInputTokens)} ↓${fmtTokens(s.totalOutputTokens)}</div>
+          ${renderCacheSub(s)}
         </div>
         <div class="cost-card">
           <div class="cost-card-label">${t('card.avg')}</div>
@@ -389,9 +454,10 @@
           <div class="cost-card-sub">${s.sessionCount ? Math.round(s.totalTurns / s.sessionCount) : 0} ${t('card.turns')}/${t('card.sessions').replace(/s$/, '')}</div>
         </div>
       </div>`;
+    html += renderNotices(s);
     const entries = Object.entries(ts);
     if (entries.length) {
-      const maxCost = Math.max(...entries.map(([, v]) => v.cost));
+      const maxCost = Math.max(...entries.map(([, v]) => num(v.cost)));
       const sectionKey = period === 'daily' ? 'section.costByDay' : period === 'monthly' ? 'section.costByMonth' : 'section.costByYear';
       const stacked = _currentSource === 'all';
       // collect providers actually present (for legend ordering)
@@ -402,33 +468,33 @@
       if (stacked && provList.length > 1) {
         html += `<div class="cost-stack-legend">`;
         for (const p of provList) {
-          html += `<span class="cost-stack-legend-item">${provIcon(p)}<span class="cost-stack-swatch" data-provider="${p}"></span>${p}</span>`;
+          html += `<span class="cost-stack-legend-item">${provIcon(p)}<span class="cost-stack-swatch" data-provider="${esc(p)}"></span>${esc(p)}</span>`;
         }
         html += `</div>`;
       }
       html += `<div class="cost-bars">`;
       const shown = period === 'daily' ? entries.slice(-30) : entries;
       for (const [key, val] of shown) {
-        const pct = maxCost > 0 ? (val.cost / maxCost) * 100 : 0;
+        const pct = maxCost > 0 ? (num(val.cost) / maxCost) * 100 : 0;
         const label = period === 'daily' ? key.slice(5) : key;
         let fillHtml;
         if (stacked && val.byProvider && Object.keys(val.byProvider).length) {
-          fillHtml = '<div class="cost-bar-stack" style="width:' + pct + '%">';
+          fillHtml = `<div class="cost-bar-stack" data-width="${pct}">`;
           for (const p of provList) {
-            const c = val.byProvider[p] || 0;
+            const c = num(own(val.byProvider, p));
             if (c <= 0) continue;
             const segPct = (c / val.cost) * 100;
-            fillHtml += `<div class="cost-bar-seg" data-provider="${p}" style="width:${segPct}%" title="${p}: ${fmtCostShort(c)}"></div>`;
+            fillHtml += `<div class="cost-bar-seg" data-provider="${esc(p)}" data-width="${num(segPct)}" title="${esc(p)}: ${fmtCostShort(c)}"></div>`;
           }
           fillHtml += '</div>';
         } else {
-          fillHtml = `<div class="cost-bar-fill" style="width:${pct}%"></div>`;
+          fillHtml = `<div class="cost-bar-fill" data-width="${pct}"></div>`;
         }
         html += `<div class="cost-bar-row">
-          <span class="cost-bar-label">${label}</span>
+          <span class="cost-bar-label">${esc(label)}</span>
           <div class="cost-bar-track">${fillHtml}</div>
           <span class="cost-bar-value">${fmtCostShort(val.cost)}</span>
-          <span class="cost-bar-sessions">${val.sessions}s</span>
+          <span class="cost-bar-sessions">${num(val.sessions)}s</span>
         </div>`;
       }
       html += '</div></div>';
@@ -449,24 +515,25 @@
         <div class="cost-card cost-card-total">
           <div class="cost-card-label">${t('card.total')}</div>
           <div class="cost-card-value">${fmtCost(data.summary.totalCostUSD)}</div>
-          <div class="cost-card-sub">${data.summary.sessionCount} ${t('card.sessions')}</div>
+          <div class="cost-card-sub">${num(data.summary.sessionCount)} ${t('card.sessions')}</div>
         </div>
         <div class="cost-card">
           <div class="cost-card-label">${t('card.projects')}</div>
           <div class="cost-card-value">${Object.keys(projects).length}</div>
-          <div class="cost-card-sub">${Object.entries(data.summary.byProvider || {}).map(([k, v]) => `${provIcon(k)}${v}`).join(' · ')}</div>
+          <div class="cost-card-sub">${Object.entries(data.summary.byProvider || {}).map(([k, v]) => `${provIcon(k) || esc(k) + ' '}${num(v)}`).join(' · ')}</div>
         </div>
       </div>`;
+    html += renderNotices(data.summary);
     if (Object.keys(projects).length) {
-      const maxCost = Math.max(...Object.values(projects).map(p => p.cost));
+      const maxCost = Math.max(...Object.values(projects).map(p => num(p.cost)));
       html += `<h4 class="cost-section-title">${t('section.costByProject')}</h4><div class="cost-bars">`;
       for (const [name, val] of Object.entries(projects)) {
-        const pct = maxCost > 0 ? (val.cost / maxCost) * 100 : 0;
+        const pct = maxCost > 0 ? (num(val.cost) / maxCost) * 100 : 0;
         html += `<div class="cost-bar-row">
-          <a href="#" class="cost-bar-label cost-project-link" data-project="${name}" title="${name}">${name.length > 28 ? name.slice(0, 26) + '…' : name}</a>
-          <div class="cost-bar-track"><div class="cost-bar-fill cost-bar-fill-project" style="width:${pct}%"></div></div>
+          <a href="#" class="cost-bar-label cost-project-link" data-project="${esc(name)}" title="${esc(name)}">${esc(clip(name, 28))}</a>
+          <div class="cost-bar-track"><div class="cost-bar-fill cost-bar-fill-project" data-width="${pct}"></div></div>
           <span class="cost-bar-value">${fmtCostShort(val.cost)}</span>
-          <span class="cost-bar-sessions">${val.sessions}s</span>
+          <span class="cost-bar-sessions">${num(val.sessions)}s</span>
         </div>`;
       }
       html += '</div>';
@@ -489,16 +556,21 @@
     html += `<div class="cost-setting-row cost-fx-row">
       <label>${t('settings.fxRates')} <span class="cost-setting-unit">${t('settings.fxRates.unit')}</span></label>
       <div class="cost-fx-inputs">
-        ${['EUR', 'GBP'].map(c => `<span class="cost-fx-item"><span class="cost-fx-ccy">${CURRENCY_SYMBOLS[c]} ${c}</span><input id="tng-fx-${c}" class="cost-fx-input" type="number" min="0.0001" step="0.0001" value="${fx[c] != null ? fx[c] : FALLBACK_RATES[c]}"></span>`).join('')}
+        ${['EUR', 'GBP'].map(c => `<span class="cost-fx-item"><span class="cost-fx-ccy">${CURRENCY_SYMBOLS[c]} ${c}</span><input id="tng-fx-${c}" class="cost-fx-input" type="number" min="0.0001" step="0.0001" value="${num(fx[c]) || FALLBACK_RATES[c]}"></span>`).join('')}
       </div>
     </div>
     <p class="cost-setting-help">${t('settings.fxRates.help')}</p>`;
+    const usdRow = (id, key, value) => `<div class="cost-setting-row"><label for="${id}">${t(key)} <span class="cost-setting-unit">${t('settings.usdMonth')}</span></label>
+      <input id="${id}" type="number" min="0" max="1000000" step="1" value="${num(value)}"></div>`;
+    html += usdRow('tng-budget', 'settings.budget', _config.monthlyBudgetUSD);
+    html += usdRow('tng-subscription', 'settings.subscription', _config.subscriptionMonthlyUSD);
+    html += `<p class="cost-setting-help">${t('settings.budget.help')}</p>`;
     html += `<h4>${t('settings.formula')}</h4>`;
     html += `<div class="cost-setting-row"><label for="tng-cpt">${t('settings.charsPerToken')} <span class="cost-setting-unit">${t('settings.charsPerToken.unit')}</span></label>
-      <input id="tng-cpt" type="number" min="1" max="20" step="1" value="${_config.charsPerToken}"></div>`;
+      <input id="tng-cpt" type="number" min="1" max="20" step="1" value="${num(_config.charsPerToken)}"></div>`;
     html += `<p class="cost-setting-help">${t('settings.charsPerToken.help')}</p>`;
     html += `<div class="cost-setting-row"><label for="tng-im">${t('settings.inputMultiplier')} <span class="cost-setting-unit">${t('settings.inputMultiplier.unit')}</span></label>
-      <input id="tng-im" type="number" min="0" max="50" step="0.1" value="${_config.inputMultiplier}"></div>`;
+      <input id="tng-im" type="number" min="0" max="50" step="0.1" value="${num(_config.inputMultiplier)}"></div>`;
     html += `<p class="cost-setting-help">${t('settings.inputMultiplier.help')}</p>`;
     html += `<div class="cost-formula-box">
       <p class="cost-formula-intro">${t('settings.formula.intro')}</p>
@@ -517,18 +589,36 @@
       const checked = _config.enabledProviders.includes(p.id) ? 'checked' : '';
       const availCls = p.available ? '' : ' cost-provider-item-off';
       const availTip = p.available ? t('settings.providerAvailable') : t('settings.providerUnavailable');
-      html += `<label class="cost-provider-item${availCls}" title="${availTip}"><input type="checkbox" name="tng-provider" value="${p.id}" ${checked}>${provIcon(p.id)}<span class="cost-provider-name">${PROVIDER_LABEL[p.id] || p.displayName}</span><span class="cost-provider-status">${p.available ? '●' : '○'}</span></label>`;
+      html += `<label class="cost-provider-item${availCls}" title="${availTip}"><input type="checkbox" name="tng-provider" value="${esc(p.id)}" ${checked}>${provIcon(p.id)}<span class="cost-provider-name">${esc(own(PROVIDER_LABEL, p.id) || p.displayName || p.id)}</span><span class="cost-provider-status">${p.available ? '●' : '○'}</span></label>`;
     }
     html += `</div>`;
     html += `<div id="tng-pricing-host">${renderPricingSection()}</div>`;
-    html += `<div class="cost-setting-actions"><button id="tng-cancel-settings" class="tng-btn-secondary" type="button">${t('settings.cancel')}</button><button id="tng-save-settings" class="tng-btn-primary" type="button">${t('settings.save')}</button></div>`;
+    html += `<div class="cost-setting-actions"><span id="tng-save-status" class="cost-save-status" role="alert"></span><button id="tng-cancel-settings" class="tng-btn-secondary" type="button">${t('settings.cancel')}</button><button id="tng-save-settings" class="tng-btn-primary" type="button">${t('settings.save')}</button></div>`;
     html += `</div>`;
     return html;
   }
 
   function _priceInput(model, field, val) {
     const safeVal = (val == null || isNaN(val)) ? '' : Number(val);
-    return `<input class="tng-price-input" type="number" min="0" step="0.0001" data-model="${model}" data-field="${field}" value="${safeVal}">`;
+    return `<input class="tng-price-input" type="number" min="0" step="0.0001" data-model="${esc(model)}" data-field="${field}" value="${safeVal}">`;
+  }
+
+  function _priceRow(name, m, prem, attrs) {
+    return `<tr ${attrs}>
+        <td title="${esc(name)}"><code>${esc(name)}</code></td>
+        ${['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWriteLong'].map(f => `<td>${_priceInput(name, f, m[f])}</td>`).join('')}
+        <td><input class="tng-price-input" type="number" min="0" step="0.01" data-premium="${esc(name)}" value="${prem == null ? 1 : num(prem)}"></td>
+      </tr>`;
+  }
+
+  // A model being added must not end up priced at 0 by omission.
+  function _incompleteDraft(root) {
+    for (const row of root.querySelectorAll('tr[data-draft]')) {
+      const cells = Array.from(row.querySelectorAll('.tng-price-input[data-model]'));
+      const filled = (f) => cells.some(c => c.dataset.field === f && c.value !== '');
+      if (cells.some(c => c.value !== '') && !(filled('input') && filled('output'))) return row.dataset.draft;
+    }
+    return null;
   }
 
   function renderPricingSection() {
@@ -546,28 +636,28 @@
     let html = `<h4>${title} <span class="cost-setting-unit">${t('settings.pricing.unit')}</span></h4>`;
     html += `<p class="cost-setting-help">${t('settings.pricing.help')}</p>`;
     html += `<div class="cost-pricing-toolbar">
-      <code class="cost-pricing-path" title="${_pricing.path || ''}">${(_pricing.path || '').replace(/.*\/(?=[^/]+\/[^/]+$)/, '…/')}</code>
+      <code class="cost-pricing-path" title="${esc(_pricing.path)}">${esc(String(_pricing.path || '').replace(/.*\/(?=[^/]+\/[^/]+$)/, '…/'))}</code>
       <button id="tng-pricing-about" class="tng-btn-icon" type="button" title="${t('settings.pricing.aboutBtn')}" aria-label="${t('settings.pricing.aboutBtn')}">ⓘ</button>
       <span class="cost-pricing-flag">${_pricing.exists ? t('settings.pricing.fileExists') : t('settings.pricing.fileMissing')}</span>
       <span class="tng-spacer"></span>
       <button id="tng-pricing-reload" class="tng-btn-secondary" type="button">↻ ${t('settings.pricing.reload')}</button>
       <button id="tng-pricing-reset" class="tng-btn-secondary" type="button">⟲ ${t('settings.pricing.reset')}</button>
     </div>`;
-    const safePath = (_pricing.path || '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
     html += `<div id="tng-pricing-about-box" class="cost-pricing-about" hidden>
       <h5>${t('settings.pricing.aboutTitle')}</h5>
-      <p>${t('settings.pricing.aboutP1', { path: safePath })}</p>
+      <p>${t('settings.pricing.aboutP1', { path: esc(_pricing.path) })}</p>
       <p>${t('settings.pricing.aboutP2')}</p>
       <p><b>${t('settings.pricing.aboutSources')}</b></p>
       <ul class="cost-pricing-about-links">
-        <li><a href="https://www.anthropic.com/pricing#api" target="_blank" rel="noopener">Anthropic Claude</a></li>
-        <li><a href="https://openai.com/api/pricing/" target="_blank" rel="noopener">OpenAI / Codex</a></li>
-        <li><a href="https://ai.google.dev/pricing" target="_blank" rel="noopener">Google Gemini</a></li>
-        <li><a href="https://docs.github.com/en/copilot/managing-copilot/understanding-and-managing-copilot-usage/understanding-and-managing-requests-in-copilot" target="_blank" rel="noopener">GitHub Copilot (premium requests)</a></li>
+        <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Anthropic Claude</a></li>
+        <li><a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener">OpenAI / Codex</a></li>
+        <li><a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener">Google Gemini</a></li>
+        <li><a href="https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing" target="_blank" rel="noopener">GitHub Copilot</a></li>
         <li><a href="https://www.cursor.com/pricing" target="_blank" rel="noopener">Cursor</a></li>
       </ul>
       <p class="cost-pricing-about-tip">${t('settings.pricing.aboutTip')}</p>
     </div>`;
+    html += `<input id="tng-pricing-filter" class="cost-pricing-filter" type="search" placeholder="${t('settings.pricing.filter')}" aria-label="${t('settings.pricing.filter')}">`;
     html += `<div class="cost-pricing-tablewrap"><table class="cost-pricing-table">
       <thead><tr>
         <th title="${t('tip.model')}">${t('table.model')}<span class="tng-th-info">ⓘ</span></th>
@@ -575,21 +665,15 @@
         <th title="${t('tip.output')}">${t('settings.pricing.colOutput')}<span class="tng-th-info">ⓘ</span></th>
         <th title="${t('tip.cacheR')}">${t('settings.pricing.colCacheR')}<span class="tng-th-info">ⓘ</span></th>
         <th title="${t('tip.cacheW')}">${t('settings.pricing.colCacheW')}<span class="tng-th-info">ⓘ</span></th>
+        <th title="${t('tip.cacheWLong')}">${t('settings.pricing.colCacheWLong')}<span class="tng-th-info">ⓘ</span></th>
         <th title="${t('tip.premium')}">${t('settings.pricing.colPremium')}<span class="tng-th-info">ⓘ</span></th>
       </tr></thead><tbody>`;
     for (const name of modelNames) {
-      const m = (eff.models && eff.models[name]) || {};
-      const prem = (eff.premium && eff.premium[name] != null) ? eff.premium[name] : 1;
-      const isOverridden = (overrides.models && overrides.models[name])
-        || (overrides.premium && overrides.premium[name] != null);
-      html += `<tr${isOverridden ? ' class="tng-price-row-mod"' : ''}>
-        <td><code>${name}</code></td>
-        <td>${_priceInput(name, 'input', m.input)}</td>
-        <td>${_priceInput(name, 'output', m.output)}</td>
-        <td>${_priceInput(name, 'cacheRead', m.cacheRead)}</td>
-        <td>${_priceInput(name, 'cacheWrite', m.cacheWrite)}</td>
-        <td><input class="tng-price-input" type="number" min="0" step="0.01" data-premium="${name}" value="${prem}"></td>
-      </tr>`;
+      const m = own(eff.models || {}, name) || {};
+      const prem = own(eff.premium || {}, name);
+      const isOverridden = own(overrides.models || {}, name)
+        || own(overrides.premium || {}, name) != null;
+      html += _priceRow(name, m, prem, isOverridden ? 'class="tng-price-row-mod"' : '');
     }
     html += `</tbody></table></div>`;
     html += `<div class="cost-pricing-add">
@@ -600,16 +684,18 @@
     return html;
   }
 
+  // Only what the user edited: untouched prices keep following the defaults.
   function _collectPricingPayload(root) {
-    const models = {};
+    const models = Object.create(null);
     root.querySelectorAll('.tng-price-input[data-model]').forEach(inp => {
+      if (inp.value === inp.defaultValue) return;
       const m = inp.dataset.model, f = inp.dataset.field;
-      if (!models[m]) models[m] = {};
       const v = inp.value === '' ? null : parseFloat(inp.value);
-      if (v != null && !isNaN(v)) models[m][f] = v;
+      if (v != null && !isNaN(v)) (models[m] = models[m] || {})[f] = v;
     });
-    const premium = {};
+    const premium = Object.create(null);
     root.querySelectorAll('.tng-price-input[data-premium]').forEach(inp => {
+      if (inp.value === inp.defaultValue) return;
       const v = inp.value === '' ? null : parseFloat(inp.value);
       if (v != null && !isNaN(v)) premium[inp.dataset.premium] = v;
     });
@@ -626,12 +712,25 @@
       if (host) { host.innerHTML = renderPricingSection(); attachPricingHandlers(root); }
     };
 
+    const attempt = async (action, done) => {
+      let msg = done;
+      try { await action(); } catch (e) { console.warn('[tokngauge]', e); msg = t('settings.saveError'); }
+      refreshSection();
+      status(msg);
+    };
+
+    const filter = root.querySelector('#tng-pricing-filter');
+    if (filter) filter.addEventListener('input', () => {
+      const q = filter.value.trim().toLowerCase();
+      root.querySelectorAll('.cost-pricing-table tbody tr').forEach(row => {
+        row.hidden = !row.cells[0].textContent.toLowerCase().includes(q);
+      });
+    });
+
     const reloadBtn = root.querySelector('#tng-pricing-reload');
     if (reloadBtn) reloadBtn.addEventListener('click', async () => {
       reloadBtn.disabled = true;
-      await reloadPricing();
-      refreshSection();
-      status(t('settings.pricing.reloaded'));
+      await attempt(reloadPricing, t('settings.pricing.reloaded'));
     });
 
     const aboutBtn = root.querySelector('#tng-pricing-about');
@@ -648,34 +747,66 @@
     if (resetBtn) resetBtn.addEventListener('click', async () => {
       if (!confirm(t('settings.pricing.resetConfirm'))) return;
       resetBtn.disabled = true;
-      await resetPricing();
-      refreshSection();
-      status(t('settings.pricing.resetDone'));
+      await attempt(resetPricing, t('settings.pricing.resetDone'));
     });
 
     const addBtn = root.querySelector('#tng-pricing-add');
     const newInp = root.querySelector('#tng-pricing-newmodel');
     if (addBtn && newInp) {
-      const doAdd = async () => {
-        const name = (newInp.value || '').trim();
+      // Nothing is stored until the prices are filled in and saved.
+      const doAdd = () => {
+        const name = (newInp.value || '').trim().toLowerCase();
         if (!name) return;
-        await savePricing({ models: { [name]: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } });
-        await fetchPricing();
-        refreshSection();
-        status(`+ ${name}`);
+        const find = () => Array.from(root.querySelectorAll('.tng-price-input[data-field="input"]')).find(c => c.dataset.model === name);
+        if (!find()) {
+          root.querySelector('.cost-pricing-table tbody').insertAdjacentHTML('afterbegin', _priceRow(name, {}, null, `data-draft="${esc(name)}"`));
+        }
+        newInp.value = '';
+        filter.value = '';
+        filter.dispatchEvent(new Event('input'));
+        status(t('settings.pricing.fillNew', { model: name }));
+        find().focus();
       };
       addBtn.addEventListener('click', doAdd);
       newInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
     }
   }
 
-  function renderModelTable(models) {
-    let html = `<h4 class="cost-section-title">${t('section.modelBreakdown')}</h4>`;
-    html += `<table class="cost-table"><thead><tr><th title="${t('tip.model')}">${t('table.model')}<span class="tng-th-info">ⓘ</span></th><th title="${t('tip.input')}">${t('table.input')}<span class="tng-th-info">ⓘ</span></th><th title="${t('tip.output')}">${t('table.output')}<span class="tng-th-info">ⓘ</span></th><th>${t('table.cost')}</th><th title="${t('tip.premium')}">${t('table.premium')}<span class="tng-th-info">ⓘ</span></th></tr></thead><tbody>`;
-    for (const [model, info] of Object.entries(models)) {
-      html += `<tr><td><code>${model}</code></td><td>${fmtTokens(info.inputTokens)}</td><td>${fmtTokens(info.outputTokens)}</td><td>${fmtCost(info.cost)}</td><td>${(info.premiumRequests || 0).toFixed(0)}</td></tr>`;
+  function renderCacheSub(s) {
+    if (s.totalCacheReadTokens === undefined && s.totalCacheWriteTokens === undefined) return '';
+    return `<div class="cost-card-sub cost-card-cache">${t('card.cache', {
+      read: fmtTokens(s.totalCacheReadTokens), write: fmtTokens(s.totalCacheWriteTokens),
+    })}</div>`;
+  }
+
+  // What the figures mean, plus warnings when part of them is uncertain.
+  function renderNotices(s) {
+    let html = `<p class="cost-note cost-note-api">${t('note.apiPrice')}</p>`;
+    const unpriced = Array.isArray(s.unpricedModels) ? s.unpricedModels : [];
+    if (unpriced.length) {
+      html += `<p class="cost-note cost-note-warn" id="tng-unpriced">${t('note.unpriced', {
+        models: unpriced.map(m => `<code>${esc(m)}</code>`).join(', '), tokens: fmtTokens(s.unpricedTokens),
+      })}</p>`;
     }
-    html += '</tbody></table>';
+    if (num(s.estimatedCostUSD) > 0) {
+      html += `<p class="cost-note cost-note-warn" id="tng-estimated">${t('note.estimated', { cost: fmtCostShort(s.estimatedCostUSD) })}</p>`;
+    }
+    return html;
+  }
+
+  function renderModelTable(models) {
+    const rows = Object.entries(models);
+    const hasCredits = rows.some(([, info]) => num(info.copilotCredits) > 0);
+    const th = (label, tip) => `<th title="${t(tip)}">${t(label)}<span class="tng-th-info">ⓘ</span></th>`;
+    let html = `<h4 class="cost-section-title">${t('section.modelBreakdown')}</h4>`;
+    html += `<div class="cost-table-wrap"><table class="cost-table cost-table-models"><thead><tr>${th('table.model', 'tip.model')}${th('table.input', 'tip.input')}${th('table.output', 'tip.output')}${th('table.cacheR', 'tip.cacheR')}${th('table.cacheW', 'tip.cacheW')}<th>${t('table.cost')}</th>${hasCredits ? th('table.credits', 'tip.credits') : ''}</tr></thead><tbody>`;
+    for (const [model, info] of rows) {
+      const flag = info.priced === false
+        ? ` <span class="cost-unpriced-tag" title="${t('tip.unpriced')}">${t('table.unpriced')}</span>` : '';
+      const credits = num(info.copilotCredits);
+      html += `<tr><td><code>${esc(model)}</code>${flag}</td><td>${fmtTokens(info.inputTokens)}</td><td>${fmtTokens(info.outputTokens)}</td><td>${fmtTokens(info.cacheReadTokens)}</td><td>${fmtTokens(info.cacheWriteTokens)}</td><td>${fmtCost(info.cost)}</td>${hasCredits ? `<td>${credits > 0 ? credits.toFixed(1) : '—'}</td>` : ''}</tr>`;
+    }
+    html += '</tbody></table></div>';
     return html;
   }
 
@@ -683,7 +814,7 @@
     let html = `<h4 class="cost-section-title">${t('section.providerBreakdown')}</h4>`;
     html += `<table class="cost-table"><thead><tr><th>${t('table.source')}</th><th>${t('card.sessions')}</th><th>${t('table.turns')}</th><th>${t('table.cost')}</th></tr></thead><tbody>`;
     for (const [name, info] of Object.entries(provs)) {
-      html += `<tr><td>${provIcon(name)} <code>${name}</code></td><td>${info.sessions}</td><td>${info.turns}</td><td>${fmtCost(info.cost)}</td></tr>`;
+      html += `<tr><td>${provIcon(name)} <code>${esc(name)}</code></td><td>${num(info.sessions)}</td><td>${num(info.turns)}</td><td>${fmtCost(info.cost)}</td></tr>`;
     }
     html += '</tbody></table>';
     return html;
@@ -693,14 +824,35 @@
     let html = `<h4 class="cost-section-title">${t('section.lastSessions')}</h4>`;
     html += `<table class="cost-table cost-table-sessions"><thead><tr><th>${t('table.time')}</th><th>${t('table.source')}</th><th>${t('table.project')}</th><th>${t('table.turns')}</th><th>${t('table.tools')}</th><th>${t('table.cost')}</th></tr></thead><tbody>`;
     for (const s of sessions) {
-      const time = s.startTime ? new Date(s.startTime).toLocaleString(_config.language, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—';
+      const when = new Date(s.lastActivity || s.startTime || NaN);
+      const time = isNaN(when) ? '—' : when.toLocaleString(_config.language, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
       const icon = provIcon(s.source) || '·';
-      const proj = (s.project || '?').length > 18 ? (s.project || '?').slice(0, 16) + '…' : (s.project || '?');
-      html += `<tr><td>${time}</td><td title="${s.source}">${icon}</td><td title="${s.project || ''}">${proj}</td><td>${s.turns}</td><td>${s.toolCalls}</td><td>${fmtCost(s.estimatedCostUSD)}</td></tr>`;
+      const cost = s.measured === false
+        ? `<span title="${t('tip.estimated')}">≈ ${fmtCost(s.estimatedCostUSD)}</span>` : fmtCost(s.estimatedCostUSD);
+      html += `<tr><td>${esc(time)}</td><td title="${esc(s.source)}">${icon}</td><td title="${esc(s.project)}">${esc(clip(s.project || '?', 18))}</td><td>${num(s.turns)}</td><td>${num(s.toolCalls)}</td><td>${cost}</td></tr>`;
     }
     html += '</tbody></table>';
     return html;
   }
+
+  // ── Extension point for optional views (insights.js) ─────────────
+  let _ready = false;
+  window.tngApp = {
+    /** Add a tab: { id, labelKey, render: async () => html, attach?: (body) => void }. */
+    registerView(view) {
+      _extraViews.push(view);
+      if (_ready) renderView();
+    },
+    esc, t, fmtCost, fmtCostShort, fmtTokens, provIcon,
+    getState: () => ({ source: _currentSource, project: _currentProject, config: { ..._config } }),
+    setProject(name) { _currentProject = name || null; _costCache = {}; return renderView(); },
+    rerender: () => renderView(),
+    async fetchJson(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url}: ${res.status}`);
+      return res.json();
+    },
+  };
 
   // ── Init ─────────────────────────────────────────────────────────
   async function init() {
@@ -708,7 +860,10 @@
     applyI18nAttrs(document);
     const setBtn = document.getElementById('tng-settings-btn');
     if (setBtn) setBtn.addEventListener('click', () => openSettingsModal());
+    const themeBtn = document.getElementById('tng-theme-btn');
+    if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
     loadCostBadge();
+    _ready = true;
     renderView();
     setInterval(() => { _costCache = {}; loadCostBadge(); }, 60000);
   }

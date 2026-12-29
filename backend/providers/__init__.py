@@ -9,10 +9,13 @@ here.
 """
 from __future__ import annotations
 
+import logging
 from types import ModuleType
 
 from . import claude, codex, copilot_cli, copilot_vscode, cursor, gemini
 from ._base import SessionSummary
+
+log = logging.getLogger("tokngauge")
 
 ALL: list[ModuleType] = [copilot_cli, copilot_vscode, cursor, claude, codex, gemini]
 
@@ -33,12 +36,13 @@ def scan_all(enabled: list[str] | None = None) -> list[SessionSummary]:
     for m in ALL:
         if enabled is not None and m.ID not in enabled:
             continue
-        if not m.is_available():
-            continue
         try:
-            out.extend(m.scan())
-        except Exception:  # noqa: BLE001 — never let one provider break the whole scan
-            continue
+            if m.is_available():
+                out.extend(m.scan())
+        except Exception as e:  # noqa: BLE001 — never let one provider break the whole scan
+            # The message could quote log content or paths: report the type only.
+            log.warning("Provider %s could not be read (%s); it is missing from the totals.",
+                        m.ID, type(e).__name__)
     return out
 
 
