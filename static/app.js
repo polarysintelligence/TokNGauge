@@ -25,7 +25,7 @@
     language: 'es', currency: 'USD', charsPerToken: 4, inputMultiplier: 5,
     enabledProviders: ['copilot-cli', 'copilot-vscode', 'cursor', 'claude', 'codex', 'gemini'],
     fxRates: { USD: 1.0, EUR: 0.92, GBP: 0.79 },
-    monthlyBudgetUSD: 0, subscriptionMonthlyUSD: 0,
+    monthlyBudgetUSD: 0, subscriptionMonthlyUSD: 0, diskCache: true,
   };
   let _providers = [];
   const _extraViews = []; // added through tngApp.registerView
@@ -267,6 +267,16 @@
     const cancelBtn = root.querySelector('#tng-cancel-settings');
     if (cancelBtn) cancelBtn.addEventListener('click', closeSettingsModal);
     const saveBtn = root.querySelector('#tng-save-settings');
+    const cacheBtn = root.querySelector('#tng-cache-clear');
+    if (cacheBtn) cacheBtn.addEventListener('click', async () => {
+      const status = root.querySelector('#tng-cache-status');
+      try {
+        const r = await fetch('/api/cache', { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+        status.textContent = t(r.ok ? 'settings.cache.cleared' : 'settings.saveError');
+      } catch (e) {
+        status.textContent = t('settings.saveError');
+      }
+    });
     if (saveBtn) saveBtn.addEventListener('click', async () => {
       const status = root.querySelector('#tng-save-status');
       status.textContent = '';
@@ -302,6 +312,7 @@
         inputMultiplier: im, enabledProviders: enabled, fxRates,
         monthlyBudgetUSD: num(root.querySelector('#tng-budget').value),
         subscriptionMonthlyUSD: num(root.querySelector('#tng-subscription').value),
+        diskCache: root.querySelector('#tng-disk-cache').checked,
       });
       const pricingPayload = _collectPricingPayload(root);
       if (Object.keys(pricingPayload.models).length || Object.keys(pricingPayload.premium).length) {
@@ -592,6 +603,12 @@
       html += `<label class="cost-provider-item${availCls}" title="${availTip}"><input type="checkbox" name="tng-provider" value="${esc(p.id)}" ${checked}>${provIcon(p.id)}<span class="cost-provider-name">${esc(own(PROVIDER_LABEL, p.id) || p.displayName || p.id)}</span><span class="cost-provider-status">${p.available ? '●' : '○'}</span></label>`;
     }
     html += `</div>`;
+    html += `<h4>${t('settings.cache')}</h4>
+      <div class="cost-setting-row"><label for="tng-disk-cache">${t('settings.cache.keep')}</label>
+      <input id="tng-disk-cache" type="checkbox" ${_config.diskCache ? 'checked' : ''}></div>
+      <p class="cost-setting-help">${t('settings.cache.help')}</p>
+      <div class="cost-setting-row"><button id="tng-cache-clear" class="tng-btn-secondary" type="button">${t('settings.cache.clear')}</button>
+      <span id="tng-cache-status" class="cost-setting-help" role="status"></span></div>`;
     html += `<div id="tng-pricing-host">${renderPricingSection()}</div>`;
     html += `<div class="cost-setting-actions"><span id="tng-save-status" class="cost-save-status" role="alert"></span><button id="tng-cancel-settings" class="tng-btn-secondary" type="button">${t('settings.cancel')}</button><button id="tng-save-settings" class="tng-btn-primary" type="button">${t('settings.save')}</button></div>`;
     html += `</div>`;

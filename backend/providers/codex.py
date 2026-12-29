@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..disk_cache import short_id
 from ._base import (
     TOOL,
     TURN,
@@ -131,7 +132,7 @@ def _parse_session(filepath: Path) -> dict[str, Any]:
             if not any(u):
                 continue
             name = normalize_model(str(p["model"])) if p.get("model") else model
-            keys = [("response", p["response_id"])] if p.get("response_id") else []
+            keys = [("response", short_id(p["response_id"]))] if p.get("response_id") else []
             item = ["usage", _event(ts, name, u, u[0]), keys]
             items.append(item)
             unconfirmed.setdefault(u, []).append(item)

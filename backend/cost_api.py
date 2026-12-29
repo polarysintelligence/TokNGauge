@@ -16,6 +16,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from . import config as cfg_mod
+from . import disk_cache
 from . import pricing as pricing_mod
 from . import providers as providers_pkg
 from .cost_estimation import get_cost_data, get_projects_list, invalidate_cache
@@ -92,6 +93,18 @@ def api_get_config():
 def api_save_config(payload: Dict[str, Any] = Body(...)):
     _require_finite(payload)
     return _write(cfg_mod.save, payload)
+
+
+@router.get("/api/cache")
+def api_cache():
+    """Where the saved usage counters are and how much they take."""
+    return JSONResponse(disk_cache.info())
+
+
+@router.delete("/api/cache")
+def api_clear_cache():
+    """Delete the saved usage counters (not the logs)."""
+    return _write(disk_cache.clear)
 
 
 @router.get("/api/pricing")

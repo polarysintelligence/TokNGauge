@@ -25,6 +25,8 @@ DEFAULTS: dict[str, Any] = {
     # Always in USD; 0 means "not set".
     "monthlyBudgetUSD": 0.0,
     "subscriptionMonthlyUSD": 0.0,
+    # Keep token counters on this machine for a faster start (backend/disk_cache.py).
+    "diskCache": True,
 }
 
 MAX_MONTHLY_USD = 1_000_000
@@ -90,6 +92,8 @@ def _clean(key: str, value: Any, current: Any) -> Any:
     if key in ("monthlyBudgetUSD", "subscriptionMonthlyUSD"):
         n = _number(value)
         return _INVALID if n is None or not 0 <= n <= MAX_MONTHLY_USD else n
+    if key == "diskCache":
+        return value if isinstance(value, bool) else _INVALID
     if key == "enabledProviders":
         if not isinstance(value, list):
             return _INVALID
@@ -154,6 +158,7 @@ def _write_atomic(p: Path, text: str) -> None:
 
 def save(updates: dict[str, Any]) -> dict[str, Any]:
     cfg = load()
+    had_cache = cfg["diskCache"]
     _apply(cfg, updates)
     _write_atomic(config_path(), json.dumps(cfg, indent=2, allow_nan=False))
     try:
@@ -161,4 +166,7 @@ def save(updates: dict[str, Any]) -> dict[str, Any]:
         invalidate_cache()
     except Exception:
         pass
+    if cfg["diskCache"] != had_cache:
+        from . import disk_cache
+        disk_cache.resume() if cfg["diskCache"] else disk_cache.clear()
     return cfg

@@ -50,6 +50,7 @@ module.exports = defineConfig({
       TOKNGAUGE_ALLOWED_HOSTS: '',
       TOKNGAUGE_RELOAD: '0',
       TOKNGAUGE_PORT: port,
+      TOKNGAUGE_CACHE_DIR: path.join(home, 'cache'),
       TOKNGAUGE_CONFIG: path.join(home, 'config.json'),
       TOKNGAUGE_PRICING: path.join(home, 'pricing.json'),
       PYTHONDONTWRITEBYTECODE: '1',

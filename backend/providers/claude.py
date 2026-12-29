@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..disk_cache import short_id
 from ._base import (
     TOOL,
     TURN,
@@ -96,13 +97,13 @@ def _merge(a: _Message, b: _Message) -> _Message:
                     a.tools | b.tools, best.rank, a.branch or b.branch, a.sidechain or b.sidechain)
 
 
-def _read_message(entry: dict, fallback_id: str) -> tuple[tuple, _Message] | None:
+def _read_message(entry: dict, fallback_id: str) -> tuple[str, _Message] | None:
     msg = as_dict(entry.get("message"))
     model = str(msg.get("model") or "")
     if model.strip("<>") == SYNTHETIC:
         return None
     mid = msg.get("id")
-    key = (str(mid), str(entry.get("requestId") or "")) if mid else (fallback_id, "")
+    key = short_id(mid, entry.get("requestId") or "") if mid else short_id(fallback_id)
     usage = as_dict(msg.get("usage"))
     created = as_dict(usage.get("cache_creation"))
     long = as_int(created.get("ephemeral_1h_input_tokens"))
@@ -110,7 +111,7 @@ def _read_message(entry: dict, fallback_id: str) -> tuple[tuple, _Message] | Non
                 as_int(usage.get("cache_creation_input_tokens")) - long)
     tokens = (as_int(usage.get("input_tokens")), as_int(usage.get("output_tokens")),
               as_int(usage.get("cache_read_input_tokens")), short, long)
-    tools = {str(b.get("id") or f"{key[0]}#{i}")
+    tools = {short_id(b.get("id") or f"{key}#{i}")
              for i, b in enumerate(as_list(msg.get("content")))
              if isinstance(b, dict) and b.get("type") == "tool_use"}
     rank = (tokens[1], msg.get("stop_reason") is not None, sum(tokens))
@@ -135,7 +136,7 @@ def _worth_parsing(line: bytes) -> bool:
 
 
 def _parse_jsonl(filepath: Path) -> dict[str, Any]:
-    messages: dict[tuple, _Message] = {}
+    messages: dict[str, _Message] = {}
     prompts: dict[str, tuple[str, int]] = {}
     cwds: list[str] = []
     session_ids: set[str] = set()
@@ -161,7 +162,7 @@ def _parse_jsonl(filepath: Path) -> dict[str, Any]:
                 messages[key] = _merge(messages[key], msg) if key in messages else msg
         elif _is_prompt(entry):
             content = as_dict(entry.get("message")).get("content")
-            prompts[str(entry.get("uuid") or fallback_id)] = (
+            prompts[short_id(entry.get("uuid") or fallback_id)] = (
                 ts, len(content if isinstance(content, str) else str(content)))
     return {
         "messages": messages, "prompts": prompts, "cwds": cwds, "sessionIds": session_ids,

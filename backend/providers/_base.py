@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import unquote
 
+from .. import disk_cache
 from ..models import normalize_model  # noqa: F401 — re-exported for the providers
 
 log = logging.getLogger("tokngauge")
@@ -203,7 +204,9 @@ def iso_timestamp(value: Any) -> str:
 # ── Parse cache ───────────────────────────────────────────────────
 # Parsed files by provider and path, valid while mtime and size do not change.
 # The cached objects are shared: providers must treat them as read-only.
+# The first scan starts from the counters saved by `disk_cache`, if any.
 _parse_cache: dict[str, dict[str, tuple[tuple[int, int], Any]]] = {}
+_unsaved: set[str] = set()  # providers whose counters changed since the last save
 _parse_lock = threading.Lock()
 
 
@@ -214,7 +217,10 @@ def parse_files(provider: str, paths: Iterable[Path], parser: Callable[[Path], A
     the rest. Only counts are logged, never names or content.
     """
     with _parse_lock:
+        first = provider not in _parse_cache
         known = dict(_parse_cache.get(provider, {}))
+    on_disk = disk_cache.load(provider) if first else {}
+    changed = False
     fresh: dict[str, tuple[tuple[int, int], Any]] = {}
     out: list[tuple[Path, Any]] = []
     errors: dict[str, int] = {}
@@ -223,8 +229,12 @@ def parse_files(provider: str, paths: Iterable[Path], parser: Callable[[Path], A
         try:
             st = path.stat()
             stamp = (st.st_mtime_ns, st.st_size)
-            hit = known.get(key)
-            result = hit[1] if hit and hit[0] == stamp else parser(path)
+            hit = known.get(key) or (on_disk and on_disk.get(disk_cache.short_id(key)))
+            if hit and hit[0] == stamp:
+                result = hit[1]
+            else:
+                result = parser(path)
+                changed = True
         except Exception as e:  # noqa: BLE001 — see docstring
             errors[type(e).__name__] = errors.get(type(e).__name__, 0) + 1
             continue
@@ -232,6 +242,10 @@ def parse_files(provider: str, paths: Iterable[Path], parser: Callable[[Path], A
         out.append((path, result))
     with _parse_lock:
         _parse_cache[provider] = fresh  # also forgets deleted files
+    if changed or len(fresh) != len(on_disk if first else known):
+        _unsaved.add(provider)
+    if provider in _unsaved and disk_cache.save(provider, fresh):
+        _unsaved.discard(provider)
     if errors:
         log.warning("%s: skipped %d unreadable file(s): %s", provider, sum(errors.values()),
                     ", ".join(f"{k} x{v}" for k, v in sorted(errors.items())))
@@ -241,6 +255,7 @@ def parse_files(provider: str, paths: Iterable[Path], parser: Callable[[Path], A
 def clear_parse_cache() -> None:
     with _parse_lock:
         _parse_cache.clear()
+        _unsaved.clear()
 
 
 def home() -> Path:

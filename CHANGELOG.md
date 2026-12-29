@@ -26,6 +26,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   fast-mode, dated and Copilot-specific rates.
 - Analysis view: month forecast and budget, period comparison, git branches,
   subagents and cache use. Sessions view and CSV / JSON export.
+- Token summary saved on disk (this machine and user only, no conversations) for
+  a faster start; it can be deleted or turned off in Settings.
 - Warnings for models without a price and for estimated cost.
 - CI workflow, and tests for all of the above.
 

@@ -220,6 +220,15 @@ test('a new model is stored only once its prices are filled in', async ({ page, 
   await request.delete('/api/pricing', { headers: { 'Content-Type': 'application/json' } });
 });
 
+test('the saved summary can be deleted from settings', async ({ page, request }) => {
+  await page.goto('/');
+  await expect(page.locator('.cost-card').first()).toBeVisible();
+  await page.locator('#tng-settings-btn').click();
+  await page.locator('#tng-cache-clear').click();
+  await expect(page.locator('#tng-cache-status')).toContainText('✓');
+  expect((await (await request.get('/api/cache')).json()).files).toBe(0);
+});
+
 test('budget and subscription are saved in USD', async ({ page, request }) => {
   await page.goto('/');
   await openSettings(page);

@@ -103,12 +103,27 @@ Open the **⚙️ Settings** panel from the header, or edit
   "enabledProviders": ["copilot-cli", "copilot-vscode", "cursor", "claude", "codex", "gemini"],
   "fxRates": { "USD": 1.0, "EUR": 0.92, "GBP": 0.79 }, // see "Currency conversion"
   "monthlyBudgetUSD": 0,             // 0 = no budget
-  "subscriptionMonthlyUSD": 0        // what you pay per month; 0 = none
+  "subscriptionMonthlyUSD": 0,       // what you pay per month; 0 = none
+  "diskCache": true                  // see "Saved summary"
 }
 ```
 
 Override the config path with `TOKNGAUGE_CONFIG=/path/to/file.json` (used by
 the test suite).
+
+### Saved summary
+
+Reading every log can take a while, so TokNGauge keeps a summary on disk and
+only re-reads the logs that changed. It holds, for each response, its token
+totals, date, model and git branch, plus message lengths, session ids and
+project folders. **Never prompts, answers or tool output.** It stays on this
+machine, readable by your user only (`0600` files; on Windows, the permissions
+of your LocalAppData folder):
+
+- macOS `~/Library/Caches/TokNGauge`, Linux `~/.cache/tokngauge`,
+  Windows `%LOCALAPPDATA%\TokNGauge\Cache` (or `TOKNGAUGE_CACHE_DIR`).
+- Delete it from **Settings → Saved summary**, or just remove that folder.
+  Turning the option off deletes it and stops writing it.
 
 ### Network access
 
@@ -207,6 +222,7 @@ storage and audio.
 |--------|------|-------------|
 | GET    | `/api/providers` | Registered providers and status |
 | GET / POST | `/api/config` | Read / partially update the config |
+| GET / DELETE | `/api/cache` | Saved summary: size and location / delete it |
 | GET / POST / DELETE | `/api/pricing` | Read / change / reset prices |
 | GET    | `/api/cost?days=N&source=…&project=…&period=daily` | Aggregated cost (`days=1` is today) |
 | GET    | `/api/cost/projects` | Projects |
